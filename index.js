@@ -203,6 +203,17 @@ async function run() {
         }
     });
 
+    // GET: Fetch all posts 
+    app.get('/posts', async (req, res) => {
+        try {
+            const posts = await postsCollection.find().toArray();
+            res.send(posts);
+        } catch (error) {
+            console.error('Error fetching posts:', error);
+            res.status(500).send({ message: 'Failed to fetch posts' });
+        }
+    });
+
 
 
     // GET: Get all tags
