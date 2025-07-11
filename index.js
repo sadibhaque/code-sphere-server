@@ -68,6 +68,9 @@ async function run() {
 
     const db = client.db('codeSphere');
     const usersCollection = db.collection('users');
+    const postsCollection = db.collection('posts');
+    const tagsCollection = db.collection('tags');
+    const commentsCollection = db.collection('comments');
 
 
     app.get("/users/search", async (req, res) => {
@@ -88,6 +91,30 @@ async function run() {
         } catch (error) {
             console.error("Error searching users", error);
             res.status(500).send({ message: "Error searching users" });
+        }
+    });
+
+    // GET: Check if username is available
+    app.get('/users/check-username', async (req, res) => {
+        try {
+            const username = req.query.username;
+
+            if (!username) {
+                return res.status(400).send({ message: 'Username is required', available: false });
+            }
+
+            // Check if username exists in the database
+            const user = await usersCollection.findOne({ username: username.toLowerCase() });
+
+            // Return availability status
+            if (user) {
+                return res.status(200).send({ available: false, message: 'Username is already taken' });
+            } else {
+                return res.status(200).send({ available: true, message: 'Username is available' });
+            }
+        } catch (error) {
+            console.error('Error checking username availability:', error);
+            res.status(500).send({ message: 'Failed to check username availability', available: false });
         }
     });
 
@@ -112,19 +139,82 @@ async function run() {
             res.status(500).send({ message: 'Failed to get role' });
         }
     });
+   
+    app.get('/users/:email', async (req, res) => {
+        const email = req.params.email;
+        const query = { email: email };
+        const user = await usersCollection.findOne(query);
+        res.send(user);
+    });
 
 
     app.post('/users', async (req, res) => {
-        const email = req.body.email;
-        const userExists = await usersCollection.findOne({ email })
-        if (userExists) {
-            // update last log in
-            return res.status(200).send({ message: 'User already exists', inserted: false });
+        try {
+            const email = req.body.email;
+            const username = req.body.username?.toLowerCase();
+            
+            // Check if email already exists
+            const emailExists = await usersCollection.findOne({ email });
+            if (emailExists) {
+                // update last log in
+                return res.status(200).send({ message: 'User already exists', inserted: false });
+            }
+            
+            // Check if username is provided and already exists
+            if (username) {
+                const usernameExists = await usersCollection.findOne({ username });
+                if (usernameExists) {
+                    return res.status(409).send({ 
+                        message: 'Username is already taken', 
+                        inserted: false 
+                    });
+                }
+            }
+            
+            const user = req.body;
+            // Ensure username is lowercase for consistency
+            if (username) {
+                user.username = username;
+            }
+            
+            const result = await usersCollection.insertOne(user);
+            res.status(201).send(result);
+        } catch (error) {
+            console.error('Error creating user:', error);
+            res.status(500).send({ message: 'Failed to create user', inserted: false });
         }
-        const user = req.body;
-        const result = await usersCollection.insertOne(user);
-        res.send(result);
     })
+    
+    // POST: Create a new post
+    app.post('/posts', async (req, res) => {
+        try {
+            const postData = req.body;
+            if (!postData.title || !postData.content) {
+                return res.status(400).send({ message: 'Post title and content are required' });
+            }
+            // Optionally add a createdAt timestamp
+            postData.createdAt = new Date();
+
+            const result = await postsCollection.insertOne(postData);
+            res.status(201).send({ message: 'Post created successfully', result });
+        } catch (error) {
+            console.error('Error creating post:', error);
+            res.status(500).send({ message: 'Failed to create post' });
+        }
+    });
+
+
+
+    // GET: Get all tags
+    app.get("/tags", async (req, res) => {
+        try {
+            const tags = await tagsCollection.find().toArray();
+            res.send(tags);
+        } catch (error) {
+            console.error("Error getting tags:", error);
+            res.status(500).send({ message: "Failed to get tags" });
+        }
+    });
 
     // app.patch("/users/:id/role", verifyFBToken, verifyAdmin, async (req, res) => {
     //     const { id } = req.params;
