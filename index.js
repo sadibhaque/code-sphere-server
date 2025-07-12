@@ -71,6 +71,7 @@ async function run() {
     const postsCollection = db.collection('posts');
     const tagsCollection = db.collection('tags');
     const commentsCollection = db.collection('comments');
+    const announcementsCollection = db.collection('announcements');
 
 
     app.get("/users/search", async (req, res) => {
@@ -184,6 +185,16 @@ async function run() {
             res.status(500).send({ message: 'Failed to create user', inserted: false });
         }
     })
+
+    app.get('/get-all-users', async (req, res) => {
+        try {
+            const users = await usersCollection.find({}).toArray();
+            res.send(users);
+        } catch (error) {
+            console.error('Error fetching users:', error);
+            res.status(500).send({ message: 'Failed to fetch users' });
+        }
+    });
     
     // POST: Create a new post
     app.post('/posts', async (req, res) => {
@@ -215,6 +226,41 @@ async function run() {
     });
 
 
+    // GET: Get total number of posts
+    app.get('/posts/count', async (req, res) => {
+        try {
+            const count = await postsCollection.countDocuments();
+            res.send({ totalPosts: count });
+        } catch (error) {
+            console.error('Error getting total number of posts:', error);
+            res.status(500).send({ message: 'Failed to get total number of posts' });
+        }
+    });
+
+
+    // GET: Get total number of users
+    app.get('/users-count', async (req, res) => {
+        try {
+            const count = await usersCollection.estimatedDocumentCount();
+            console.log('User count result:', count);
+            res.send({ totalUsers: count });
+        } catch (error) {
+            console.error('Error getting total number of users:', error);
+            res.status(500).send({ message: 'Failed to get total number of users' });
+        }
+    });
+
+    // GET: Get total number of comments
+    app.get('/comments/count', async (req, res) => {
+        try {
+            const count = await commentsCollection.countDocuments();
+            res.send({ totalComments: count });
+        } catch (error) {
+            console.error('Error getting total number of comments:', error);
+            res.status(500).send({ message: 'Failed to get total number of comments' });
+        }
+    });
+
 
     // GET: Get all tags
     app.get("/tags", async (req, res) => {
@@ -227,29 +273,50 @@ async function run() {
         }
     });
 
-    // app.patch("/users/:id/role", verifyFBToken, verifyAdmin, async (req, res) => {
-    //     const { id } = req.params;
-    //     const { role } = req.body;
+    app.put('/tags/:id', async (req, res) => {
+        const id = req.params.id;
+        const updateData = req.body;
 
-    //     if (!["admin", "user"].includes(role)) {
-    //         return res.status(400).send({ message: "Invalid role" });
-    //     }
+        console.log('Updating tag with ID:', id);
+        console.log('Update data:', updateData);
 
-    //     try {
-    //         const result = await usersCollection.updateOne(
-    //             { _id: new ObjectId(id) },
-    //             { $set: { role } }
-    //         );
-    //         res.send({ message: `User role updated to ${role}`, result });
-    //     } catch (error) {
-    //         console.error("Error updating user role", error);
-    //         res.status(500).send({ message: "Failed to update user role" });
-    //     }
-    // });
+        try {
+            const filter = { _id: new ObjectId(id) };
+            const updateDoc = { $set: updateData };
+            const options = { returnDocument: 'after' };
+            
+            // In newer MongoDB versions, findOneAndUpdate directly returns the document
+            const result = await tagsCollection.findOneAndUpdate(filter, updateDoc, options);
+            console.log('Update result:', result);
+
+            if (!result) {
+                return res.status(404).send({ message: 'Tag not found' });
+            }
+
+            res.send({ message: 'Tag updated successfully', tag: result });
+        } catch (error) {
+            console.error('Error updating tag:', error);
+            res.status(500).send({ message: 'Failed to update tag', error: error.message });
+        }
+    });
 
     // Send a ping to confirm a successful connection
     // await client.db("admin").command({ ping: 1 });
     console.log("Pinged your deployment. You successfully connected to MongoDB!");
+
+
+    app.post('/announcements', async (req, res) => {
+        try {
+            const announcementData = req.body;
+            announcementData.createdAt = new Date();
+            const result = await announcementsCollection.insertOne(announcementData);
+            res.status(201).send({ message: 'Announcement created successfully', result });
+        } catch (error) {
+            res.status(500).send({ message: 'Failed to create announcement' });
+        }
+    });
+
+    write an api to get all 
     
     
 } finally {
