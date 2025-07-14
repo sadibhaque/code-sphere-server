@@ -60,7 +60,6 @@ const client = new MongoClient(uri, {
 //     next();
 // }
 
-
 async function run() {
   try {
     // Connect the client to the server	(optional starting in v4.7)
@@ -72,6 +71,7 @@ async function run() {
     const tagsCollection = db.collection('tags');
     const commentsCollection = db.collection('comments');
     const announcementsCollection = db.collection('announcements');
+    const reportedCommentsCollection = db.collection('reportedComments');
 
 
     app.get("/users/search", async (req, res) => {
@@ -142,7 +142,6 @@ async function run() {
     });
 
     
-   
     app.patch('/users/:id/role', async (req, res) => {
         try {
             const id = req.params.id;
@@ -426,60 +425,118 @@ async function run() {
         }
     });
 
-
-    // POST: Vote on a post (upvote or downvote)
-    app.post('/posts/:id/vote', async (req, res) => {
+    
+    app.get('/comment/:id', async (req, res) => {
         try {
-            const postId = req.params.id;
-            const { userId, userEmail, voteType, previousVote } = req.body;
-            
-            if (!postId || !userId || !voteType) {
-                return res.status(400).send({ message: 'Missing required vote data' });
+            const id = req.params.id;
+            const comment = await commentsCollection.findOne({ _id: new ObjectId(id) });
+            if (!comment) {
+                return res.status(404).send({ message: "Comment not found" });
             }
-            
-            // Determine vote count changes
-            let updateQuery = {};
-            
-            if (voteType === "up") {
-                if (previousVote === "up") {
-                    // Removing upvote
-                    updateQuery = { $inc: { upvotes: -1 } };
-                } else if (previousVote === "down") {
-                    // Changing from downvote to upvote
-                    updateQuery = { $inc: { upvotes: 1, downvotes: -1 } };
-                } else {
-                    // New upvote
-                    updateQuery = { $inc: { upvotes: 1 } };
-                }
-            } else if (voteType === "down") {
-                if (previousVote === "down") {
-                    // Removing downvote
-                    updateQuery = { $inc: { downvotes: -1 } };
-                } else if (previousVote === "up") {
-                    // Changing from upvote to downvote
-                    updateQuery = { $inc: { upvotes: -1, downvotes: 1 } };
-                } else {
-                    // New downvote
-                    updateQuery = { $inc: { downvotes: 1 } };
-                }
-            }
-            
-            // Update post vote counts
-            const result = await postsCollection.updateOne(
-                { _id: new ObjectId(postId) },
-                updateQuery
-            );
-            
-            if (result.matchedCount === 0) {
-                return res.status(404).send({ message: 'Post not found' });
-            }
-            
-            res.send({ message: 'Vote recorded successfully' });
+            res.send(comment);
         } catch (error) {
-            console.error('Error processing vote:', error);
-            res.status(500).send({ message: 'Failed to process vote' });
+            console.error("Error fetching comment:", error);
+            res.status(500).send({ message: "Failed to fetch comment" });
         }
     });
+
+    app.delete('/comments/:id', async (req, res) => {
+        try {
+            const id = req.params.id;
+            const comment = await commentsCollection.findOne({ _id: new ObjectId(id) });
+            if (!comment) {
+                return res.status(404).send({ message: 'Comment not found' });
+            }
+
+            // Delete the comment
+            await commentsCollection.deleteOne({ _id: new ObjectId(id) });
+
+            // Decrement the comment count for the corresponding post
+            await postsCollection.updateOne(
+                { _id: new ObjectId(comment.postId) },
+                { $inc: { commentsCount: -1 } }
+            );
+
+            res.send({ message: 'Comment deleted successfully' });
+        } catch (error) {
+            console.error('Error deleting comment:', error);
+            res.status(500).send({ message: 'Failed to delete comment' });
+        }
+    });
+
+    app.post('/comments', async (req, res) => {
+        try {
+            const commentData = req.body;
+            
+            // Basic validation: Ensure required fields are provided
+            if (!commentData.postId || !commentData.text || !commentData.userEmail) {
+                return res.status(400).send({ message: 'Missing required comment data' });
+            }
+            
+            // If createdAt wasn't set on client, set it here
+            if (!commentData.createdAt) {
+                commentData.createdAt = new Date().toISOString();
+            }
+
+            const result = await commentsCollection.insertOne(commentData);
+            
+            // Update the comment count for the post
+            await postsCollection.updateOne(
+                { _id: new ObjectId(commentData.postId) },
+                { $inc: { commentsCount: 1 } }
+            );
+            
+            res.status(201).send({ 
+                message: 'Comment added successfully', 
+                commentId: result.insertedId 
+            });
+        } catch (error) {
+            console.error('Error posting comment:', error);
+            res.status(500).send({ message: 'Failed to post comment' });
+        }
+    });
+
+
+
+    app.post('/reports', async (req, res) => {
+        try {
+            const reportData = req.body;
+            reportData.createdAt = new Date();
+
+            const result = await reportedCommentsCollection.insertOne(reportData);
+            res.status(201).send({ message: 'Report created successfully', reportId: result.insertedId });
+        } catch (error) {
+            console.error('Error reporting comment:', error);
+            res.status(500).send({ message: 'Failed to create report' });
+        }
+    });
+
+    app.get('/get-reports', async (req, res) => {
+        try {
+            const reports = await reportedCommentsCollection.find().toArray();
+            res.send(reports);
+        } catch (error) {
+            console.error('Error fetching reports:', error);
+            res.status(500).send({ message: 'Failed to fetch reports' });
+        }
+    });
+
+    app.delete('/reports/:id', async (req, res) => {
+        try {
+            const id = req.params.id;
+            const result = await reportedCommentsCollection.deleteOne({ _id: new ObjectId(id) });
+            if (result.deletedCount === 0) {
+                return res.status(404).send({ message: 'Report not found' });
+            }
+            res.send({ message: 'Report deleted successfully' });
+        } catch (error) {
+            console.error('Error deleting report:', error);
+            res.status(500).send({ message: 'Failed to delete report' });
+        }
+    });
+
+
+
 
     // Send a ping to confirm a successful connection
     // await client.db("admin").command({ ping: 1 });
