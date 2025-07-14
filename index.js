@@ -391,12 +391,7 @@ async function run() {
             }
 
             const result = await commentsCollection.insertOne(commentData);
-            
-            // Update the comment count for the post
-            await postsCollection.updateOne(
-                { _id: new ObjectId(commentData.postId) },
-                { $inc: { commentsCount: 1 } }
-            );
+    
             
             res.status(201).send({ 
                 message: 'Comment added successfully', 
@@ -440,14 +435,13 @@ async function run() {
         }
     });
 
-    app.delete('/comments/:id', async (req, res) => {
+    app.delete('/comment-delete/:id', async (req, res) => {
         try {
             const id = req.params.id;
             const comment = await commentsCollection.findOne({ _id: new ObjectId(id) });
             if (!comment) {
                 return res.status(404).send({ message: 'Comment not found' });
             }
-
             // Delete the comment
             await commentsCollection.deleteOne({ _id: new ObjectId(id) });
 
@@ -480,12 +474,6 @@ async function run() {
 
             const result = await commentsCollection.insertOne(commentData);
             
-            // Update the comment count for the post
-            await postsCollection.updateOne(
-                { _id: new ObjectId(commentData.postId) },
-                { $inc: { commentsCount: 1 } }
-            );
-            
             res.status(201).send({ 
                 message: 'Comment added successfully', 
                 commentId: result.insertedId 
@@ -494,7 +482,7 @@ async function run() {
             console.error('Error posting comment:', error);
             res.status(500).send({ message: 'Failed to post comment' });
         }
-    });
+    });    
 
 
 
@@ -521,17 +509,28 @@ async function run() {
         }
     });
 
-    app.delete('/reports/:id', async (req, res) => {
+    app.patch("/comment-status/:id", async (req, res) => {
+        const { id } = req.params;
+        const { status } = req.body;
+
+        if (!status) {
+            return res.status(400).send({ message: "Status is required" });
+        }
+
         try {
-            const id = req.params.id;
-            const result = await reportedCommentsCollection.deleteOne({ _id: new ObjectId(id) });
-            if (result.deletedCount === 0) {
-                return res.status(404).send({ message: 'Report not found' });
+            const result = await reportedCommentsCollection.updateOne(
+                { _id: new ObjectId(id) },
+                { $set: { status } }
+            );
+
+            if (result.modifiedCount === 0) {
+                return res.status(404).send({ message: "Comment not found" });
             }
-            res.send({ message: 'Report deleted successfully' });
+
+            res.send({ message: "Status updated successfully" });
         } catch (error) {
-            console.error('Error deleting report:', error);
-            res.status(500).send({ message: 'Failed to delete report' });
+            console.error("Error updating comment status:", error);
+            res.status(500).send({ message: "Internal server error" });
         }
     });
 
