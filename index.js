@@ -140,6 +140,37 @@ async function run() {
             res.status(500).send({ message: 'Failed to get role' });
         }
     });
+
+    
+   
+    app.patch('/users/:id/role', async (req, res) => {
+        try {
+            const id = req.params.id;
+            const { role } = req.body;
+
+            if (!role) {
+                return res.status(400).send({ message: 'Role is required' });
+            }
+
+            if (role !== 'admin' && role !== 'user') {
+                return res.status(400).send({ message: 'Invalid role. Must be either "admin" or "user"' });
+            }
+
+            const result = await usersCollection.updateOne(
+                { _id: new ObjectId(id) },
+                { $set: { role } }
+            );
+
+            if (result.matchedCount === 0) {
+                return res.status(404).send({ message: 'User not found' });
+            }
+
+            res.send({ message: 'User role updated successfully', result });
+        } catch (error) {
+            console.error('Error updating user role:', error);
+            res.status(500).send({ message: 'Failed to update user role' });
+        }
+    });
    
     app.get('/users/:email', async (req, res) => {
         const email = req.params.email;
@@ -225,9 +256,24 @@ async function run() {
         }
     });
 
+    app.get('/posts/:id', async (req, res) => {
+        try {
+            const id = req.params.id;
+            const post = await postsCollection.findOne({ _id: new ObjectId(id) });
+            if (!post) {
+                return res.status(404).send({ message: 'Post not found' });
+            }
+            res.send(post);
+        } catch (error) {
+            console.error('Error fetching post:', error);
+            res.status(500).send({ message: 'Error fetching post' });
+        }
+    });
+
+
 
     // GET: Get total number of posts
-    app.get('/posts/count', async (req, res) => {
+    app.get('/posts-count', async (req, res) => {
         try {
             const count = await postsCollection.countDocuments();
             res.send({ totalPosts: count });
@@ -236,7 +282,6 @@ async function run() {
             res.status(500).send({ message: 'Failed to get total number of posts' });
         }
     });
-
 
     // GET: Get total number of users
     app.get('/users-count', async (req, res) => {
@@ -251,13 +296,23 @@ async function run() {
     });
 
     // GET: Get total number of comments
-    app.get('/comments/count', async (req, res) => {
+    app.get('/comments-count', async (req, res) => {
         try {
             const count = await commentsCollection.countDocuments();
             res.send({ totalComments: count });
         } catch (error) {
             console.error('Error getting total number of comments:', error);
             res.status(500).send({ message: 'Failed to get total number of comments' });
+        }
+    });
+
+    app.get('/announcements-count', async (req, res) => {
+        try {
+            const count = await announcementsCollection.countDocuments();
+            res.send({ totalAnnouncements: count });
+        } catch (error) {
+            console.error('Error counting announcements:', error);
+            res.status(500).send({ message: 'Failed to count announcements' });
         }
     });
 
@@ -300,11 +355,6 @@ async function run() {
         }
     });
 
-    // Send a ping to confirm a successful connection
-    // await client.db("admin").command({ ping: 1 });
-    console.log("Pinged your deployment. You successfully connected to MongoDB!");
-
-
     app.post('/announcements', async (req, res) => {
         try {
             const announcementData = req.body;
@@ -316,7 +366,126 @@ async function run() {
         }
     });
 
-    write an api to get all 
+    app.get('/announcements', async (req, res) => {
+        try {
+            const announcements = await announcementsCollection.find().toArray();
+            res.status(200).send(announcements);
+        } catch (error) {
+            console.error('Error fetching announcements:', error);
+            res.status(500).send({ message: 'Failed to fetch announcements' });
+        }
+    });
+
+
+    app.post('/comments', async (req, res) => {
+        try {
+            const commentData = req.body;
+            
+            // Basic validation: Ensure required fields are provided
+            if (!commentData.postId || !commentData.text || !commentData.userEmail) {
+                return res.status(400).send({ message: 'Missing required comment data' });
+            }
+            
+            // If createdAt wasn't set on client, set it here
+            if (!commentData.createdAt) {
+                commentData.createdAt = new Date().toISOString();
+            }
+
+            const result = await commentsCollection.insertOne(commentData);
+            
+            // Update the comment count for the post
+            await postsCollection.updateOne(
+                { _id: new ObjectId(commentData.postId) },
+                { $inc: { commentsCount: 1 } }
+            );
+            
+            res.status(201).send({ 
+                message: 'Comment added successfully', 
+                commentId: result.insertedId 
+            });
+        } catch (error) {
+            console.error('Error posting comment:', error);
+            res.status(500).send({ message: 'Failed to post comment' });
+        }
+    });
+
+    // GET: Get comments for a specific post
+    app.get('/comments/:postId', async (req, res) => {
+        try {
+            const postId = req.params.postId;
+            
+            const comments = await commentsCollection
+                .find({ postId })
+                .sort({ createdAt: -1 }) // Newest first
+                .toArray();
+                
+            res.send(comments);
+        } catch (error) {
+            console.error('Error fetching comments for post:', error);
+            res.status(500).send({ message: 'Failed to fetch comments' });
+        }
+    });
+
+
+    // POST: Vote on a post (upvote or downvote)
+    app.post('/posts/:id/vote', async (req, res) => {
+        try {
+            const postId = req.params.id;
+            const { userId, userEmail, voteType, previousVote } = req.body;
+            
+            if (!postId || !userId || !voteType) {
+                return res.status(400).send({ message: 'Missing required vote data' });
+            }
+            
+            // Determine vote count changes
+            let updateQuery = {};
+            
+            if (voteType === "up") {
+                if (previousVote === "up") {
+                    // Removing upvote
+                    updateQuery = { $inc: { upvotes: -1 } };
+                } else if (previousVote === "down") {
+                    // Changing from downvote to upvote
+                    updateQuery = { $inc: { upvotes: 1, downvotes: -1 } };
+                } else {
+                    // New upvote
+                    updateQuery = { $inc: { upvotes: 1 } };
+                }
+            } else if (voteType === "down") {
+                if (previousVote === "down") {
+                    // Removing downvote
+                    updateQuery = { $inc: { downvotes: -1 } };
+                } else if (previousVote === "up") {
+                    // Changing from upvote to downvote
+                    updateQuery = { $inc: { upvotes: -1, downvotes: 1 } };
+                } else {
+                    // New downvote
+                    updateQuery = { $inc: { downvotes: 1 } };
+                }
+            }
+            
+            // Update post vote counts
+            const result = await postsCollection.updateOne(
+                { _id: new ObjectId(postId) },
+                updateQuery
+            );
+            
+            if (result.matchedCount === 0) {
+                return res.status(404).send({ message: 'Post not found' });
+            }
+            
+            res.send({ message: 'Vote recorded successfully' });
+        } catch (error) {
+            console.error('Error processing vote:', error);
+            res.status(500).send({ message: 'Failed to process vote' });
+        }
+    });
+
+    // Send a ping to confirm a successful connection
+    // await client.db("admin").command({ ping: 1 });
+    console.log("Pinged your deployment. You successfully connected to MongoDB!");
+
+
     
     
 } finally {
