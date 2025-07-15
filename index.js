@@ -26,7 +26,9 @@ const client = new MongoClient(uri, {
 
 
 const admin = require("firebase-admin");
-const serviceAccount = require("./firebaseAccessTokenKey.json");
+const decodedKey = Buffer.from(process.env.FB_KEY, 'base64').toString('utf8');
+const serviceAccount = JSON.parse(decodedKey);
+
 
 admin.initializeApp({
   credential: admin.credential.cert(serviceAccount)
