@@ -162,6 +162,37 @@ async function run() {
             res.status(500).send({ message: 'Failed to update user role' });
         }
     });
+
+    app.patch('/users/:id/badge', async (req, res) => {
+        try {
+            const id = req.params.id;
+            const { badge } = req.body;
+
+            console.log(badge);
+
+            if (!badge) {
+                return res.status(400).send({ message: 'Badge is required' });
+            }
+
+            if (badge !== 'gold' && badge !== 'silver' && badge !== 'bronze') {
+                return res.status(400).send({ message: 'Invalid badge. Must be either "gold", "silver", or "bronze"' });
+            }
+
+            const result = await usersCollection.updateOne(
+                { _id: new ObjectId(id) },
+                { $set: { badge } }
+            );
+
+            if (result.matchedCount === 0) {
+                return res.status(404).send({ message: 'User not found' });
+            }
+
+            res.send({ message: 'User badge updated successfully', result });
+        } catch (error) {
+            console.error('Error updating user badge:', error);
+            res.status(500).send({ message: 'Failed to update user role' });
+        }
+    });
    
     app.get('/users/:email', verifyFirebaseToken, async (req, res) => {
         const email = req.params.email;
