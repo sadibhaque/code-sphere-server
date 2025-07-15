@@ -25,40 +25,30 @@ const client = new MongoClient(uri, {
 });
 
 
-// const admin = require("firebase-admin");
-// const serviceAccount = require("./firebaseAccessTokenKey.json");
+const admin = require("firebase-admin");
+const serviceAccount = require("./firebaseAccessTokenKey.json");
 
-// admin.initializeApp({
-//   credential: admin.credential.cert(serviceAccount)
-// });
+admin.initializeApp({
+  credential: admin.credential.cert(serviceAccount)
+});
 
+const verifyFirebaseToken = async (req, res, next) => {
+    const authHeader = req.headers.authorization;
 
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        return res.status(401).send({message: 'Unauthorized access' });
+    }
+    const token = authHeader.split(' ')[1];
 
-// const verifyFirebaseToken = async (req, res, next) => {
-//     const authHeader = req.headers.authorization;
+    try {
+        const decoded = await admin.auth().verifyIdToken(token);
+        req.decoded = decoded;
+        next();
+    } catch (error) {
+        return res.status(403).send({message: 'Forbidden access' });
+    }
 
-//     if (!authHeader || !authHeader.startsWith('Bearer ')) {
-//         return res.status(401).send({message: 'Unauthorized access' });
-//     }
-//     const token = authHeader.split(' ')[1];
-
-//     try {
-//         const decoded = await admin.auth().verifyIdToken(token);
-//         req.decoded = decoded;
-//         next();
-//     } catch (error) {
-//         return res.status(403).send({message: 'Forbidden access' });
-//     }
-
-// }
-
-
-// const verifyTokenEmail = async (req, res, next) => {
-//     if (req.decoded.email !== req.params.email) {
-//         return res.status(403).send({ message: 'Forbidden access' });
-//     }
-//     next();
-// }
+}
 
 async function run() {
   try {
@@ -171,7 +161,7 @@ async function run() {
         }
     });
    
-    app.get('/users/:email', async (req, res) => {
+    app.get('/users/:email', verifyFirebaseToken, async (req, res) => {
         const email = req.params.email;
         const query = { email: email };
         const user = await usersCollection.findOne(query);
@@ -255,6 +245,8 @@ async function run() {
         }
     });
 
+    
+
     // GET: Search posts by tags (must come before /posts/:id to avoid routing conflicts)
     app.get('/posts/search', async (req, res) => {
         try {
@@ -291,6 +283,34 @@ async function run() {
         }
     });
 
+    // GET: Get posts by specific tag (exact match)
+    app.get('/posts/tag/:tag', async (req, res) => {
+        try {
+            const { tag } = req.params;
+
+            if (!tag) {
+                return res.status(400).json({ error: 'Tag parameter is required' });
+            }
+
+            // Decode the tag parameter in case it contains special characters
+            const decodedTag = decodeURIComponent(tag);
+
+            // Find posts that contain the exact tag (case-insensitive)
+            const posts = await postsCollection.find({
+                tagList: {
+                    $elemMatch: {
+                        $regex: new RegExp(`^${decodedTag}$`, 'i')
+                    }
+                }
+            }).sort({ createdAt: -1 }).toArray();
+
+            res.json(posts);
+        } catch (error) {
+            console.error('Tag filter error:', error);
+            res.status(500).json({ error: 'Internal server error' });
+        }
+    });
+
     app.get('/posts/:id', async (req, res) => {
         try {
             const id = req.params.id;
@@ -305,10 +325,111 @@ async function run() {
         }
     });
 
+    // PATCH: Update post votes (upvote/downvote)
+    app.patch('/posts/:id/vote', async (req, res) => {
+        try {
+            const postId = req.params.id;
+            const { voteType, userId } = req.body; // voteType: 'up' or 'down'
+            
+            if (!voteType || !userId) {
+                return res.status(400).send({ message: 'Vote type and user ID are required' });
+            }
 
+            if (!['up', 'down'].includes(voteType)) {
+                return res.status(400).send({ message: 'Vote type must be "up" or "down"' });
+            }
+
+            // Find the post
+            const post = await postsCollection.findOne({ _id: new ObjectId(postId) });
+            if (!post) {
+                return res.status(404).send({ message: 'Post not found' });
+            }
+
+            // Initialize vote tracking arrays if they don't exist
+            if (!post.upvotedBy) post.upvotedBy = [];
+            if (!post.downvotedBy) post.downvotedBy = [];
+
+            let updateQuery = {};
+            let message = '';
+
+            const hasUpvoted = post.upvotedBy.includes(userId);
+            const hasDownvoted = post.downvotedBy.includes(userId);
+
+            if (voteType === 'up') {
+                if (hasUpvoted) {
+                    // Remove upvote
+                    updateQuery = {
+                        $inc: { upvotes: -1 },
+                        $pull: { upvotedBy: userId }
+                    };
+                    message = 'Upvote removed';
+                } else {
+                    // Add upvote and remove downvote if exists
+                    updateQuery = {
+                        $inc: { upvotes: 1 },
+                        $addToSet: { upvotedBy: userId }
+                    };
+                    message = 'Upvoted successfully';
+                    
+                    // If user had downvoted, remove downvote
+                    if (hasDownvoted) {
+                        updateQuery.$inc.downvotes = -1;
+                        updateQuery.$pull = { downvotedBy: userId };
+                    }
+                }
+            } else if (voteType === 'down') {
+                if (hasDownvoted) {
+                    // Remove downvote
+                    updateQuery = {
+                        $inc: { downvotes: -1 },
+                        $pull: { downvotedBy: userId }
+                    };
+                    message = 'Downvote removed';
+                } else {
+                    // Add downvote and remove upvote if exists
+                    updateQuery = {
+                        $inc: { downvotes: 1 },
+                        $addToSet: { downvotedBy: userId }
+                    };
+                    message = 'Downvoted successfully';
+                    
+                    // If user had upvoted, remove upvote
+                    if (hasUpvoted) {
+                        updateQuery.$inc.upvotes = -1;
+                        updateQuery.$pull = { upvotedBy: userId };
+                    }
+                }
+            }
+
+            // Update the post
+            const result = await postsCollection.updateOne(
+                { _id: new ObjectId(postId) },
+                updateQuery
+            );
+
+            if (result.modifiedCount === 0) {
+                return res.status(400).send({ message: 'Failed to update vote' });
+            }
+
+            // Get updated post data
+            const updatedPost = await postsCollection.findOne({ _id: new ObjectId(postId) });
+
+            res.send({ 
+                message,
+                upvotes: updatedPost.upvotes || 0,
+                downvotes: updatedPost.downvotes || 0,
+                hasUpvoted: updatedPost.upvotedBy?.includes(userId) || false,
+                hasDownvoted: updatedPost.downvotedBy?.includes(userId) || false
+            });
+
+        } catch (error) {
+            console.error('Error updating vote:', error);
+            res.status(500).send({ message: 'Failed to update vote' });
+        }
+    });
 
     // GET: Get total number of posts
-    app.get('/posts-count', async (req, res) => {
+    app.get('/posts-count', verifyFirebaseToken, async (req, res) => {
         try {
             const count = await postsCollection.countDocuments();
             res.send({ totalPosts: count });
@@ -319,7 +440,7 @@ async function run() {
     });
 
     // GET: Get total number of users
-    app.get('/users-count', async (req, res) => {
+    app.get('/users-count',  verifyFirebaseToken, async (req, res) => {
         try {
             const count = await usersCollection.estimatedDocumentCount();
             console.log('User count result:', count);
@@ -331,7 +452,7 @@ async function run() {
     });
 
     // GET: Get total number of comments
-    app.get('/comments-count', async (req, res) => {
+    app.get('/comments-count', verifyFirebaseToken, async (req, res) => {
         try {
             const count = await commentsCollection.countDocuments();
             res.send({ totalComments: count });
@@ -570,8 +691,44 @@ async function run() {
         }
     });
 
+    app.patch('/users/:email/profile', async (req, res) => {
+        try {
+            const email = req.params.email;
+            const { displayName, photoURL, aboutMe } = req.body;
 
+            if (!email) {
+                return res.status(400).send({ message: 'Email is required' });
+            }
 
+            // Build update object with only provided fields
+            const updateData = {};
+            if (displayName !== undefined) updateData.displayName = displayName;
+            if (photoURL !== undefined) updateData.photoURL = photoURL;
+            if (aboutMe !== undefined) updateData.aboutMe = aboutMe;
+
+            if (Object.keys(updateData).length === 0) {
+                return res.status(400).send({ message: 'No update data provided' });
+            }
+
+            const result = await usersCollection.updateOne(
+                { email: email },
+                { $set: updateData }
+            );
+
+            if (result.matchedCount === 0) {
+                return res.status(404).send({ message: 'User not found' });
+            }
+
+            res.send({ 
+                message: 'User profile updated successfully', 
+                result,
+                updatedFields: Object.keys(updateData)
+            });
+        } catch (error) {
+            console.error('Error updating user profile:', error);
+            res.status(500).send({ message: 'Failed to update user profile' });
+        }
+    });
 
     // Send a ping to confirm a successful connection
     // await client.db("admin").command({ ping: 1 });
