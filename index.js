@@ -255,6 +255,42 @@ async function run() {
         }
     });
 
+    // GET: Search posts by tags (must come before /posts/:id to avoid routing conflicts)
+    app.get('/posts/search', async (req, res) => {
+        try {
+            const { tags } = req.query;
+
+            if (!tags) {
+                return res.status(400).json({ error: 'Tags query parameter is required' });
+            }
+
+            // Split search terms and clean them (handle both comma and space separation)
+            const searchTerms = tags
+                .split(/[,\s]+/)
+                .filter(term => term.trim().length > 0)
+                .map(term => term.trim());
+
+            if (searchTerms.length === 0) {
+                return res.json([]);
+            }
+
+            // Create case-insensitive regex patterns for partial matching
+            const searchRegexes = searchTerms.map(term => new RegExp(term, 'i'));
+
+            // Find posts where any tag matches any search term
+            const posts = await postsCollection.find({
+                tagList: {
+                    $in: searchRegexes
+                }
+            }).sort({ createdAt: -1 }).toArray();
+
+            res.json(posts);
+        } catch (error) {
+            console.error('Search error:', error);
+            res.status(500).json({ error: 'Internal server error' });
+        }
+    });
+
     app.get('/posts/:id', async (req, res) => {
         try {
             const id = req.params.id;
