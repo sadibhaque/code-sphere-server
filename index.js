@@ -168,7 +168,6 @@ async function run() {
             const id = req.params.id;
             const { badge } = req.body;
 
-            console.log(badge);
 
             if (!badge) {
                 return res.status(400).send({ message: 'Badge is required' });
@@ -194,7 +193,7 @@ async function run() {
         }
     });
    
-    app.get('/users/:email', verifyFirebaseToken, async (req, res) => {
+    app.get('/users/:email', async (req, res) => {
         const email = req.params.email;
         const query = { email: email };
         const user = await usersCollection.findOne(query);
@@ -313,6 +312,21 @@ async function run() {
         } catch (error) {
             console.error('Search error:', error);
             res.status(500).json({ error: 'Internal server error' });
+        }
+    });
+
+
+    app.get('/posts-count-by-user/:email', async (req, res) => {
+        try {
+            const userEmail = req.params.email;
+            if (!userEmail) {
+                return res.status(400).send({ message: 'User email is required' });
+            }
+            const postCount = await postsCollection.countDocuments({ authorEmail: userEmail });
+            res.send({ userEmail, postCount });
+        } catch (error) {
+            console.error('Error counting posts for user:', error);
+            res.status(500).send({ message: 'Failed to count posts for user' });
         }
     });
 
@@ -472,11 +486,28 @@ async function run() {
         }
     });
 
+
+    app.get('/posts/user-posts/:email', async (req, res) => {
+        try {
+            const email = req.params.email;
+            if (!email) {
+                return res.status(400).send({ message: 'Email is required' });
+            }
+            const posts = await postsCollection
+                .find({ authorEmail: email })
+                .sort({ createdAt: -1 })
+                .toArray();
+            res.send(posts);
+        } catch (error) {
+            console.error('Error fetching posts by email:', error);
+            res.status(500).send({ message: 'Failed to fetch posts by email' });
+        }
+    });
+
     // GET: Get total number of users
     app.get('/users-count',  verifyFirebaseToken, async (req, res) => {
         try {
             const count = await usersCollection.estimatedDocumentCount();
-            console.log('User count result:', count);
             res.send({ totalUsers: count });
         } catch (error) {
             console.error('Error getting total number of users:', error);
@@ -521,9 +552,6 @@ async function run() {
         const id = req.params.id;
         const updateData = req.body;
 
-        console.log('Updating tag with ID:', id);
-        console.log('Update data:', updateData);
-
         try {
             const filter = { _id: new ObjectId(id) };
             const updateDoc = { $set: updateData };
@@ -531,7 +559,6 @@ async function run() {
             
             // In newer MongoDB versions, findOneAndUpdate directly returns the document
             const result = await tagsCollection.findOneAndUpdate(filter, updateDoc, options);
-            console.log('Update result:', result);
 
             if (!result) {
                 return res.status(404).send({ message: 'Tag not found' });
